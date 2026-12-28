@@ -31,6 +31,20 @@
     </header>
 
     <details>
+      <summary>Tiempos</summary>
+      <label>Segundos de silencio para dar por terminada tu frase
+        <input type="number" id="aSilencio" min="1" max="10" step="0.5">
+      </label>
+      <label>Hablar sola tras estar inactiva: mínimo (segundos)
+        <input type="number" id="aMin" min="10">
+      </label>
+      <label>Máximo (segundos)
+        <input type="number" id="aMax" min="10">
+      </label>
+      <button type="button" id="guardarAjustes">Guardar tiempos</button>
+    </details>
+
+    <details>
       <summary>Nombres de activación</summary>
       <p>Un asistente por línea. El primero es el nombre; después, cómo podría entenderlo el micrófono.</p>
       <textarea id="nombres" rows="3"></textarea>
@@ -38,6 +52,7 @@
     </details>
 
     <form id="formResp">
+      <label class="fila"><input type="checkbox" id="fInactiva"> La dice sola cuando hay inactividad (no necesita pregunta)</label>
       <label>Preguntas o frases (una por línea)
         <textarea id="fFrases" rows="3" required placeholder="reproduce música de programación&#10;pon música para programar"></textarea>
       </label>

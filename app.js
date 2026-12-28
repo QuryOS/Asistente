@@ -377,11 +377,12 @@ function abrirVentana(quien = ventanaQuien) {
 }
 
 /* opciones = lo que el micrófono cree haber oído, de más a menos probable */
-function procesar(opciones, escrito = false) {
+function procesar(opciones, escrito = false, estabaEnVentana = false) {
+  actividad();
   const lista = opciones.map(limpiar).filter(Boolean);
   if (!lista.length) return;
   const activada = lista.map(buscarNombre).find(Boolean);
-  const enVentana = Date.now() < ventanaHasta && !reproduciendo;
+  const enVentana = (estabaEnVentana || Date.now() < ventanaHasta) && !reproduciendo;
   if (!activada && !enVentana && !escrito) return;   // no me hablaban a mí
 
   const quien = activada ? activada.quien : ventanaQuien;
@@ -402,6 +403,52 @@ $('formTexto').onsubmit = e => {
   $('entrada').value = '';
 };
 
+/* ================= ESPERAR A QUE TERMINES DE HABLAR ================= */
+let ajustes = { silencio: 5, min: 60, max: 120 };
+let trozos = [], relojFrase, inicioFrase = 0, enVentanaAlEmpezar = false;
+
+function escuchando() {                       // cada vez que se oye algo, se reinicia la cuenta
+  if (!reproduciendo) actividad();
+  if (!inicioFrase) { inicioFrase = Date.now(); enVentanaAlEmpezar = Date.now() < ventanaHasta; }
+  clearTimeout(relojFrase);
+  // Mientras suena algo se responde rápido, para que "para la música" no tarde
+  const espera = reproduciendo ? 1000 : ajustes.silencio * 1000;
+  const tope = Math.max(0, inicioFrase + (reproduciendo ? 4000 : 20000) - Date.now());
+  relojFrase = setTimeout(terminarFrase, Math.min(espera, tope));
+}
+
+function terminarFrase() {
+  const lista = trozos, enVentana = enVentanaAlEmpezar;
+  descartarFrase();
+  if (!lista.length) return;
+  const opciones = [0, 1, 2, 3, 4].map(k => lista.map(t => t[k] || t[0]).join(' '));
+  procesar(opciones, false, enVentana);
+}
+function descartarFrase() { clearTimeout(relojFrase); trozos = []; inicioFrase = 0; }
+
+/* ================= HABLAR SOLA ================= */
+let ultimaActividad = Date.now(), proximaEspera = 60000, yaDichas = [];
+
+function actividad() {
+  ultimaActividad = Date.now();
+  proximaEspera = (ajustes.min + Math.random() * Math.max(0, ajustes.max - ajustes.min)) * 1000;
+}
+
+setInterval(() => {
+  const ocupada = !$('inicio').hidden || !$('panel').hidden || reproduciendo || figura || inicioFrase || !$('escenario').hidden;
+  if (ocupada) { actividad(); return; }
+  if (Date.now() - ultimaActividad < proximaEspera) return;
+  const todas = respuestas.filter(r => r.inactiva);
+  if (!todas.length) return;
+  let libres = todas.filter(r => !yaDichas.includes(r.id));   // no repite hasta decirlas todas
+  if (!libres.length) { yaDichas = []; libres = todas; }
+  const r = libres[Math.floor(Math.random() * libres.length)];
+  yaDichas.push(r.id);
+  ventanaQuien = r.quien || ventanaQuien;
+  actividad();
+  responder(r);
+}, 1000);
+
 /* ================= RECONOCIMIENTO DE VOZ ================= */
 const Reconocedor = window.SpeechRecognition || window.webkitSpeechRecognition;
 let rec, encendido = false, pausado = false, espera = 250;
@@ -420,7 +467,10 @@ function crearReconocedor() {
     for (let i = e.resultIndex; i < e.results.length; i++) {
       const res = e.results[i];
       $('oido').textContent = res[0].transcript;
-      if (res.isFinal) procesar(Array.from(res, a => a.transcript));
+      if (res.isFinal) trozos.push(Array.from(res, a => a.transcript));
+      // "para" o "silencio" cortan de inmediato lo que está sonando
+      if (res.isFinal && reproduciendo && PARAR.test(limpiar(res[0].transcript))) { escuchando(); terminarFrase(); continue; }
+      escuchando();
     }
   };
   rec.onerror = e => {
@@ -441,6 +491,7 @@ function escuchar() {
 
 $('inicio').onclick = async () => {
   $('inicio').hidden = true;
+  actividad();
   navigator.wakeLock?.request('screen').catch(() => {});
   if (!Reconocedor) { $('oido').textContent = 'Este navegador no reconoce voz. Usa Google Chrome.'; return estado(); }
   crearReconocedor(); escuchar();
@@ -476,7 +527,7 @@ function ponerNombres(texto) {
 
 async function guardar() {
   try {
-    await bd('readwrite', s => s.put({ nombres: textoNombres(), respuestas }, 'paquete'));
+    await bd('readwrite', s => s.put({ nombres: textoNombres(), ajustes, respuestas }, 'paquete'));
   } catch { alert('No se pudo guardar. El archivo puede ser muy pesado: usa una ruta como media/video.mp4'); }
 }
 
@@ -486,18 +537,25 @@ const EJEMPLOS = [
   { id: 'e3', quien: '', frases: 'activa la alerta\nprotocolo de emergencia', texto: 'Protocolo de emergencia activado.', leer: true, color: '#ff3b3b' }
 ];
 
+function ponerAjustes(a) {
+  ajustes = { ...ajustes, ...a };
+  $('aSilencio').value = ajustes.silencio; $('aMin').value = ajustes.min; $('aMax').value = ajustes.max;
+  actividad();
+}
+
 async function cargar() {
   let paquete = await bd('readonly', s => s.get('paquete')).catch(() => null);
   if (!paquete) paquete = await fetch('respuestas.json', { cache: 'no-store' })
     .then(r => r.ok ? r.json() : null).catch(() => null);
   ponerNombres(paquete?.nombres || NOMBRES_BASE);
+  ponerAjustes(paquete?.ajustes);
   respuestas = paquete?.respuestas || EJEMPLOS.map(x => ({ ...x }));
   pintarLista();
 }
 
 /* ================= PANEL SECRETO ================= */
 let toques = [], editando = null;
-const abrirPanel = () => { $('panel').hidden = false; pausado = true; rec?.abort(); detener(); };
+const abrirPanel = () => { $('panel').hidden = false; pausado = true; rec?.abort(); descartarFrase(); detener(); };
 const cerrarPanel = () => {
   $('panel').hidden = true; pausado = false;
   if (rec) escuchar();
@@ -515,15 +573,23 @@ addEventListener('keydown', e => {
 });
 $('cerrar').onclick = cerrarPanel;
 
+$('guardarAjustes').onclick = async () => {
+  const min = Math.max(10, +$('aMin').value || 60);
+  ponerAjustes({ silencio: Math.min(10, Math.max(1, +$('aSilencio').value || 5)), min, max: Math.max(min, +$('aMax').value || 120) });
+  await guardar();
+};
+$('fInactiva').onchange = e => { $('fFrases').required = !e.target.checked; };
+
 $('guardarNombres').onclick = async () => { ponerNombres($('nombres').value); await guardar(); };
 
-function nueva() { editando = null; $('formResp').reset(); }
+function nueva() { editando = null; $('formResp').reset(); $('fFrases').required = true; }
 $('limpiar').onclick = nueva;
 
 $('formResp').onsubmit = async e => {
   e.preventDefault();
   const r = {
     id: editando?.id || String(Date.now()),
+    inactiva: $('fInactiva').checked,
     frases: $('fFrases').value.trim(), quien: $('fQuien').value,
     texto: $('fTexto').value.trim(), leer: $('fLeer').checked,
     repetir: $('fRepetir').checked, color: $('fColor').value,
@@ -542,12 +608,12 @@ function pintarLista() {
     const li = document.createElement('li');
     li.style.borderColor = r.color;
     const span = document.createElement('span');
-    span.textContent = `${r.quien || 'Cualquiera'} · ${tipoDe(r)} · ${r.frases.split('\n')[0]}`;
+    span.textContent = `${r.quien || 'Cualquiera'} · ${tipoDe(r)} · ${r.inactiva ? '(sola) ' : ''}${r.frases.split('\n')[0] || r.texto || ''}`;
     const boton = (t, f) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = t; b.onclick = f; return b; };
     li.append(span,
       boton('Editar', () => {
         nueva(); editando = r;
-        $('fFrases').value = r.frases; $('fQuien').value = r.quien || ''; $('fTexto').value = r.texto || '';
+        $('fInactiva').checked = !!r.inactiva; $('fFrases').required = !r.inactiva; $('fFrases').value = r.frases; $('fQuien').value = r.quien || ''; $('fTexto').value = r.texto || '';
         $('fLeer').checked = !!r.leer; $('fRepetir').checked = !!r.repetir; $('fColor').value = r.color;
         if (typeof r.media === 'string' && !r.media.startsWith('data:')) $('fRuta').value = r.media;
         $('fFrases').scrollIntoView({ behavior: 'smooth' });
@@ -570,7 +636,7 @@ $('exportar').onclick = async () => {
       figura: r.figura instanceof Blob ? await aDataURL(r.figura) : r.figura,
       refuerzo: r.refuerzo instanceof Blob ? await aDataURL(r.refuerzo) : r.refuerzo })));
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([JSON.stringify({ nombres: textoNombres(), respuestas: lista })], { type: 'application/json' }));
+  a.href = URL.createObjectURL(new Blob([JSON.stringify({ nombres: textoNombres(), ajustes, respuestas: lista })], { type: 'application/json' }));
   a.download = 'respuestas.json'; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 };
@@ -579,7 +645,7 @@ $('importar').onchange = async e => {
   try {
     const p = JSON.parse(await e.target.files[0].text());
     if (!Array.isArray(p.respuestas)) throw new Error();
-    ponerNombres(p.nombres || NOMBRES_BASE); respuestas = p.respuestas;
+    ponerNombres(p.nombres || NOMBRES_BASE); ponerAjustes(p.ajustes); respuestas = p.respuestas;
     await guardar(); pintarLista();
   } catch { alert('Ese archivo no es válido'); }
   e.target.value = '';
