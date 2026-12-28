@@ -44,3 +44,8 @@ details p { font-size: 12px; opacity: .6; margin: 8px 0; }
 ul { list-style: none; display: flex; flex-direction: column; gap: 6px; }
 li { display: flex; gap: 8px; align-items: center; border-left: 4px solid; padding: 4px 8px; background: #000; }
 li span { flex: 1; font-size: 13px; overflow-wrap: anywhere; }
+
+/* Móvil: sin zoom ni selección accidental */
+html, body { touch-action: none; overscroll-behavior: none; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
+#panel { touch-action: pan-y; overscroll-behavior: contain; }
+input, textarea, select { font-size: 16px !important; -webkit-user-select: text; user-select: text; }

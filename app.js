@@ -78,7 +78,7 @@ function buscarRespuesta(texto, quien) {
 const lienzo = $('red'), ctx = lienzo.getContext('2d');
 const AZUL = '#7fa8c9', BLANCO = '#ffffff';
 const PULPOS = [4, 5];          // cuántos puntos "piensan" (mínimo y máximo)
-const BRAZOS = 3;               // conexiones de cada uno
+const BRAZOS = [5, 8];          // tentáculos de cada uno (mínimo y máximo, al azar)
 const DURACION_MS = 3000;       // cuánto dura la animación
 let ancho, alto, puntos = [], pulpos = [], color = '#4cc9ff', inicioPulpos = -Infinity;
 
@@ -111,7 +111,8 @@ function pensar(nuevoColor) {
     const separacion = Math.min(ancho, alto) * (intento < 200 ? .3 : .12);
     if (cabezas.every(c => c !== i && distancia(c, i) > separacion)) cabezas.push(i);
   }
-  pulpos = cabezas.map(cabeza => ({ cabeza, brazos: [] }));
+  pulpos = cabezas.map(cabeza => ({ cabeza, brazos: [],
+    total: BRAZOS[0] + Math.floor(Math.random() * (BRAZOS[1] - BRAZOS[0] + 1)) }));
 }
 const reposar = () => { inicioPulpos = -Infinity; pulpos = []; soltar(); };
 
@@ -119,17 +120,17 @@ const reposar = () => { inicioPulpos = -Infinity; pulpos = []; soltar(); };
 function actualizarBrazos(p, edad, paso) {
   const orden = puntos.map((_, i) => i).filter(i => i !== p.cabeza)
     .sort((a, b) => distancia(p.cabeza, a) - distancia(p.cabeza, b));
-  const limite = distancia(p.cabeza, orden[BRAZOS - 1]) * 1.12; // margen para que no parpadee
+  const limite = distancia(p.cabeza, orden[p.total - 1]) * 1.12; // margen para que no parpadee
   p.brazos.forEach(brazo => {
     if (distancia(p.cabeza, brazo.destino) <= limite) return;
     brazo.destino = orden.find(i => !p.brazos.some(o => o.destino === i));
     brazo.largo = 0;
   });
-  // Salen uno por uno: primero, segundo y tercero
-  if (p.brazos.length < BRAZOS && edad >= p.brazos.length * 500) {
+  // Salen uno por uno
+  if (p.brazos.length < p.total && edad >= p.brazos.length * 220) {
     p.brazos.push({ destino: orden.find(i => !p.brazos.some(o => o.destino === i)), largo: 0 });
   }
-  p.brazos.forEach(brazo => { brazo.largo = Math.min(1, brazo.largo + paso / 600); });
+  p.brazos.forEach(brazo => { brazo.largo = Math.min(1, brazo.largo + paso / 500); });
 }
 
 function punto(x, y, radio, relleno) {
@@ -478,7 +479,12 @@ function crearReconocedor() {
       // Si no la llamaste, lo que se oiga se descarta
       const llamada = Array.from(res, a => buscarNombre(limpiar(a.transcript))).some(n => n && n.pos <= 3);
       if (!inicioFrase && !llamada && Date.now() >= ventanaHasta) continue;
-      if (res.isFinal) trozos.push(Array.from(res, a => a.transcript));
+      if (res.isFinal) {
+        const nuevo = Array.from(res, a => a.transcript);
+        const previo = trozos.length ? limpiar(trozos[trozos.length - 1][0]) : '';
+        if (previo && limpiar(nuevo[0]).startsWith(previo)) trozos.pop();
+        trozos.push(nuevo);
+      }
       // "para" o "silencio" cortan de inmediato lo que está sonando
       if (res.isFinal && reproduciendo && PARAR.test(limpiar(res[0].transcript))) { escuchando(); terminarFrase(); continue; }
       escuchando();
@@ -669,3 +675,11 @@ $('restaurar').onclick = async () => {
 };
 
 cargar();
+
+/* ================= APP INSTALABLE Y SIN ZOOM ================= */
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+['gesturestart', 'dblclick'].forEach(n => document.addEventListener(n, e => e.preventDefault(), { passive: false }));
+// Recupera la pantalla encendida al volver a la app
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && $('inicio').hidden) navigator.wakeLock?.request('screen').catch(() => {});
+});
