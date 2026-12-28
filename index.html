@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Verónica</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="red"></canvas>
+
+<div id="estado">inactiva</div>
+<div id="escenario" hidden></div>
+<div id="subtitulo"></div>
+<div id="oido"></div>
+
+<form id="formTexto">
+  <input id="entrada" autocomplete="off" placeholder="Escribe aquí…">
+</form>
+
+<button id="inicio">Iniciar sistema</button>
+
+<!-- Zona secreta: 3 toques en la esquina superior derecha, o Ctrl+Shift+K -->
+<div id="secreto"></div>
+
+<div id="panel" hidden>
+  <div class="caja">
+    <header>
+      <h2>Respuestas</h2>
+      <button type="button" id="cerrar">Cerrar</button>
+    </header>
+
+    <details>
+      <summary>Nombres de activación</summary>
+      <p>Un asistente por línea. El primero es el nombre; después, cómo podría entenderlo el micrófono.</p>
+      <textarea id="nombres" rows="3"></textarea>
+      <button type="button" id="guardarNombres">Guardar nombres</button>
+    </details>
+
+    <form id="formResp">
+      <label>Preguntas o frases (una por línea)
+        <textarea id="fFrases" rows="3" required placeholder="reproduce música de programación&#10;pon música para programar"></textarea>
+      </label>
+      <label>Quién responde
+        <select id="fQuien"></select>
+      </label>
+      <label>Texto en pantalla
+        <textarea id="fTexto" rows="2"></textarea>
+      </label>
+      <label class="fila"><input type="checkbox" id="fLeer"> Leer el texto con voz del navegador (si no hay audio)</label>
+      <label>Audio, video o foto
+        <input type="file" id="fArchivo" accept="audio/*,video/*,image/*">
+      </label>
+      <label>O ruta de un archivo de tu repositorio
+        <input id="fRuta" placeholder="media/musica.mp3">
+      </label>
+      <label class="fila"><input type="checkbox" id="fRepetir"> Repetir en bucle</label>
+      <label>Color de las conexiones
+        <select id="fColor">
+          <option value="#4cc9ff">Azul</option>
+          <option value="#ffd60a">Amarillo</option>
+          <option value="#ff3b3b">Rojo</option>
+          <option value="#39ff6a">Verde</option>
+          <option value="#c77dff">Morado</option>
+          <option value="#ffffff">Blanco</option>
+        </select>
+      </label>
+      <div class="fila">
+        <button type="submit">Guardar respuesta</button>
+        <button type="button" id="limpiar">Nueva</button>
+      </div>
+    </form>
+
+    <ul id="lista"></ul>
+
+    <div class="fila">
+      <button type="button" id="exportar">Exportar respuestas.json</button>
+      <label class="boton">Importar<input type="file" id="importar" accept=".json" hidden></label>
+      <button type="button" id="restaurar">Volver a las publicadas</button>
+    </div>
+  </div>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>
