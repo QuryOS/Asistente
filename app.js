@@ -51,7 +51,7 @@ function buscarNombre(texto) {
   for (let i = 0; i < palabras.length; i++) {
     for (const n of nombres) {
       if (n.variantes.some(v => parecido(palabras[i], v) >= 0.75)) {
-        return { quien: n.nombre, resto: palabras.filter((_, k) => k !== i).join(' ') };
+        return { quien: n.nombre, pos: i, resto: palabras.filter((_, k) => k !== i).join(' ') };
       }
     }
   }
@@ -59,7 +59,7 @@ function buscarNombre(texto) {
 }
 
 function buscarRespuesta(texto, quien) {
-  let ganadora = null, max = 0;
+  let ganadoras = [], max = 0;
   for (const r of respuestas) {
     if (r.quien && quien && r.quien !== quien) continue;
     for (const linea of r.frases.split('\n')) {
@@ -67,10 +67,11 @@ function buscarRespuesta(texto, quien) {
       const conNombre = buscarNombre(frase);
       if (conNombre) frase = conNombre.resto;
       const p = puntuar(texto, frase) + (r.quien && r.quien === quien ? 0.01 : 0);
-      if (p > max) { max = p; ganadora = r; }
+      if (p > max + 1e-9) { max = p; ganadoras = [r]; }
+      else if (p > max - 1e-9 && !ganadoras.includes(r)) ganadoras.push(r);
     }
   }
-  return max >= UMBRAL ? ganadora : null;
+  return max >= UMBRAL ? ganadoras[Math.floor(Math.random() * ganadoras.length)] : null;
 }
 
 /* ================= CEREBRO: PARTÍCULAS ================= */
@@ -290,7 +291,7 @@ function detener() {
   speechSynthesis.cancel();
   if (urlActual) { URL.revokeObjectURL(urlActual); urlActual = null; }
   $('escenario').querySelector('video')?.pause();
-  $('escenario').hidden = true; $('escenario').innerHTML = '';
+  $('escenario').hidden = true; $('contenido').innerHTML = '';
   if (urlRefuerzo) { URL.revokeObjectURL(urlRefuerzo); urlRefuerzo = null; }
   $('subtitulo').textContent = '';
   reproduciendo = false;
@@ -309,9 +310,16 @@ function responder(r) {
   detener();
   const miTurno = turno;
   pensar(r.color);
+  $('tituloVentana').textContent = r.quien || ventanaQuien || 'Sistema';
   estado('pensando');
   reloj = setTimeout(() => ejecutar(r, miTurno), 2000);
 }
+
+function abrirEmergente(elemento) {
+  $('contenido').append(elemento);
+  $('escenario').hidden = false;
+}
+$('cerrarVentana').onclick = () => { detener(); estado(); };
 
 /* Foto o video que acompaña a la respuesta (el video va sin sonido) */
 function mostrarRefuerzo(origen) {
@@ -320,15 +328,14 @@ function mostrarRefuerzo(origen) {
   const el = document.createElement(esVideo ? 'video' : 'img');
   if (esVideo) Object.assign(el, { muted: true, loop: true, autoplay: true, playsInline: true });
   el.src = origen instanceof Blob ? (urlRefuerzo = URL.createObjectURL(origen)) : origen;
-  $('escenario').append(el); $('escenario').hidden = false;
+  abrirEmergente(el);
 }
 
 function ejecutar(r, miTurno) {
   const fin = () => {
     if (miTurno !== turno) return;
     reproduciendo = false; estado();
-    abrirVentana();
-    reloj = setTimeout(() => { $('subtitulo').textContent = ''; }, 5000);
+    reloj = setTimeout(() => { $('subtitulo').textContent = ''; $('contenido').innerHTML = ''; $('escenario').hidden = true; }, 4000);
   };
   const falla = () => { if (miTurno === turno) { $('subtitulo').textContent = 'No pude reproducir ese archivo'; fin(); } };
 
@@ -348,12 +355,12 @@ function ejecutar(r, miTurno) {
   } else if (tipo === 'video') {
     video = document.createElement('video');
     Object.assign(video, { src, loop: !!r.repetir, playsInline: true, controls: true, onended: fin, onerror: falla });
-    $('escenario').append(video); $('escenario').hidden = false;
+    abrirEmergente(video);
     video.play().catch(falla);
   } else if (tipo === 'imagen') {
     const img = new Image(); img.src = src; img.onerror = falla;
-    $('escenario').append(img); $('escenario').hidden = false;
-    reloj = setTimeout(() => { if (miTurno === turno) { detener(); estado(); abrirVentana(); } }, 12000);
+    abrirEmergente(img);
+    reloj = setTimeout(() => { if (miTurno === turno) { detener(); estado(); } }, 12000);
     reproduciendo = false;
   } else if (r.leer && r.texto) {
     voz = new SpeechSynthesisUtterance(r.texto);
@@ -381,7 +388,7 @@ function procesar(opciones, escrito = false, estabaEnVentana = false) {
   actividad();
   const lista = opciones.map(limpiar).filter(Boolean);
   if (!lista.length) return;
-  const activada = lista.map(buscarNombre).find(Boolean);
+  const activada = lista.map(buscarNombre).find(n => n && n.pos <= 3);   // el nombre va al principio
   const enVentana = (estabaEnVentana || Date.now() < ventanaHasta) && !reproduciendo;
   if (!activada && !enVentana && !escrito) return;   // no me hablaban a mí
 
@@ -392,8 +399,8 @@ function procesar(opciones, escrito = false, estabaEnVentana = false) {
     const r = orden && buscarRespuesta(orden, quien);
     if (r) { ventanaQuien = quien; ventanaHasta = 0; responder(r); return; }
   }
-  if (PARAR.test(ordenes[0]) && ordenes[0].split(' ').length <= 3) { detener(); abrirVentana(quien); return; }
-  if (!ordenes[0]) { abrirVentana(quien); pensar('#4cc9ff'); return; }
+  if (PARAR.test(ordenes[0]) && ordenes[0].split(' ').length <= 3) { detener(); ventanaHasta = 0; estado(); return; }
+  if (/^(hola|oye|hey|ey)?$/.test(ordenes[0])) { /* solo la saludaste: espera tu pregunta */ abrirVentana(quien); pensar('#4cc9ff'); return; }
   $('oido').textContent = 'No tengo respuesta para: ' + ordenes[0];
 }
 
@@ -467,6 +474,10 @@ function crearReconocedor() {
     for (let i = e.resultIndex; i < e.results.length; i++) {
       const res = e.results[i];
       $('oido').textContent = res[0].transcript;
+      if (!reproduciendo) actividad();
+      // Si no la llamaste, lo que se oiga se descarta
+      const llamada = Array.from(res, a => buscarNombre(limpiar(a.transcript))).some(n => n && n.pos <= 3);
+      if (!inicioFrase && !llamada && Date.now() >= ventanaHasta) continue;
       if (res.isFinal) trozos.push(Array.from(res, a => a.transcript));
       // "para" o "silencio" cortan de inmediato lo que está sonando
       if (res.isFinal && reproduciendo && PARAR.test(limpiar(res[0].transcript))) { escuchando(); terminarFrase(); continue; }
