@@ -89,15 +89,17 @@ function ajustar() {
 }
 addEventListener('resize', ajustar); ajustar();
 
-for (let i = 0; i < 60; i++) {
-  puntos.push({ x: Math.random() * ancho, y: Math.random() * alto,
+function nuevaParticula(i, extra = false) {
+  return { x: Math.random() * ancho, y: Math.random() * alto,
     vx: (Math.random() - .5) * .35, vy: (Math.random() - .5) * .35,
-    base: i % 2 ? BLANCO : AZUL });
+    base: i % 2 ? BLANCO : AZUL, extra };
 }
+for (let i = 0; i < 60; i++) puntos.push(nuevaParticula(i));
 
 const distancia = (a, b) => Math.hypot(puntos[a].x - puntos[b].x, puntos[a].y - puntos[b].y);
 
 function pensar(nuevoColor) {
+  quitarExtras();
   color = nuevoColor;
   inicioPulpos = performance.now();
   const cuantos = PULPOS[0] + Math.floor(Math.random() * (PULPOS[1] - PULPOS[0] + 1));
@@ -110,7 +112,7 @@ function pensar(nuevoColor) {
   }
   pulpos = cabezas.map(cabeza => ({ cabeza, brazos: [] }));
 }
-const reposar = () => { inicioPulpos = -Infinity; pulpos = []; };
+const reposar = () => { inicioPulpos = -Infinity; pulpos = []; soltar(); };
 
 /* Cada brazo sigue a uno de los puntos más cercanos; si uno se aleja, toma el que se acerca */
 function actualizarBrazos(p, edad, paso) {
@@ -146,7 +148,9 @@ function dibujar() {
     if (p.y < 0 || p.y > alto) p.vy *= -1;
     p.x = Math.max(0, Math.min(ancho, p.x)); p.y = Math.max(0, Math.min(alto, p.y));
   }
+  if (figura) moverFigura(ahora);
   for (const p of puntos) punto(p.x, p.y, 1.8, p.base);
+  if (figura) trazarFigura(ahora);
 
   const edad = ahora - inicioPulpos;
   if (edad < DURACION_MS) {
@@ -169,9 +173,114 @@ function dibujar() {
 }
 requestAnimationFrame(dibujar);
 
+/* ================= FIGURAS CON PUNTOS ================= */
+const BASE = 60;                // partículas normales
+const MAX_FIGURA = 200;         // partículas mientras dibuja (se quitan al terminar)
+const FIGURA_MIN_MS = 7000;     // tiempo mínimo que se ve la figura
+let figura = null, pedido = 0;
+
+const cargarImagen = src => new Promise((ok, mal) => {
+  const img = new Image(); img.onload = () => ok(img); img.onerror = mal; img.src = src;
+});
+
+/* Lee el PNG en un lienzo oculto y elige puntos repartidos por su contorno */
+function puntosDeImagen(img) {
+  const escala = 160 / Math.max(img.width, img.height);
+  const w = Math.max(1, Math.round(img.width * escala)), h = Math.max(1, Math.round(img.height * escala));
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const x2 = c.getContext('2d', { willReadFrequently: true });
+  x2.drawImage(img, 0, 0, w, h);
+  const d = x2.getImageData(0, 0, w, h).data;
+  const lleno = (x, y) => x >= 0 && y >= 0 && x < w && y < h && d[(y * w + x) * 4 + 3] > 100;
+  // Borde de la silueta, más los cambios fuertes de color del interior (ojos, detalles)
+  const luz = (x, y) => { const i = (y * w + x) * 4; return .3 * d[i] + .6 * d[i + 1] + .1 * d[i + 2]; };
+  const borde = [];
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    if (!lleno(x, y)) continue;
+    const vecinos = [[x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]];
+    if (vecinos.some(([a, b]) => !lleno(a, b) || Math.abs(luz(a, b) - luz(x, y)) > 70)) borde.push({ x, y });
+  }
+  if (!borde.length) return [];
+  // Reparto uniforme: cada punto nuevo es el más alejado de los ya elegidos
+  const elegidos = [borde[0]], lejos = borde.map(p => Math.hypot(p.x - borde[0].x, p.y - borde[0].y));
+  while (elegidos.length < Math.min(MAX_FIGURA, borde.length)) {
+    let m = 0; for (let i = 1; i < borde.length; i++) if (lejos[i] > lejos[m]) m = i;
+    if (lejos[m] < 2) break;
+    const n = borde[m]; elegidos.push(n);
+    borde.forEach((p, i) => { lejos[i] = Math.min(lejos[i], Math.hypot(p.x - n.x, p.y - n.y)); });
+  }
+  // Ordenarlos como un recorrido de lápiz: siempre al vecino más cercano
+  const ruta = [elegidos.shift()];
+  while (elegidos.length) {
+    const u = ruta[ruta.length - 1];
+    let m = 0, min = Infinity;
+    elegidos.forEach((p, i) => { const k = Math.hypot(p.x - u.x, p.y - u.y); if (k < min) { min = k; m = i; } });
+    ruta.push(elegidos.splice(m, 1)[0]);
+  }
+  const lado = Math.min(ancho * .8, alto * .55), e = lado / Math.max(w, h);
+  return ruta.map(p => ({ x: ancho / 2 + (p.x - w / 2) * e, y: alto * .43 + (p.y - h / 2) * e }));
+}
+
+async function formar(origen, nuevoColor) {
+  const miPedido = ++pedido;
+  const url = origen instanceof Blob ? URL.createObjectURL(origen) : origen;
+  try {
+    const objetivos = puntosDeImagen(await cargarImagen(url));
+    if (miPedido !== pedido || !objetivos.length) return;
+    quitarExtras(); pulpos = []; color = nuevoColor;
+    while (puntos.length < objetivos.length) puntos.push(nuevaParticula(puntos.length, true));
+    const libres = new Set(puntos);
+    const destinos = objetivos.map(o => {
+      let mejor, min = Infinity;
+      for (const p of libres) { const k = Math.hypot(p.x - o.x, p.y - o.y); if (k < min) { min = k; mejor = p; } }
+      libres.delete(mejor);
+      mejor.ox = mejor.x; mejor.oy = mejor.y;
+      return { p: mejor, x: o.x, y: o.y };
+    });
+    const saltos = destinos.slice(1).map((d, i) => Math.hypot(d.x - destinos[i].x, d.y - destinos[i].y)).sort((a, b) => a - b);
+    figura = { destinos, corte: (saltos[saltos.length >> 1] || 20) * 2.5, inicio: performance.now(), volviendo: 0 };
+  } catch { $('oido').textContent = 'No pude leer la imagen de la figura'; }
+  finally { if (origen instanceof Blob) URL.revokeObjectURL(url); }
+}
+
+function quitarExtras() {
+  puntos.length = BASE;
+  figura = null;
+}
+function soltar() {
+  pedido++;
+  if (figura && !figura.volviendo) figura.volviendo = performance.now();
+}
+
+function moverFigura(ahora) {
+  if (!figura.volviendo && !reproduciendo && ahora - figura.inicio > FIGURA_MIN_MS) soltar();
+  if (figura.volviendo && ahora - figura.volviendo > 1500) return quitarExtras();
+  for (const d of figura.destinos) {
+    const tx = figura.volviendo ? d.p.ox : d.x, ty = figura.volviendo ? d.p.oy : d.y;
+    d.p.x += (tx - d.p.x) * .05; d.p.y += (ty - d.p.y) * .05;
+  }
+}
+
+function trazarFigura(ahora) {
+  const { destinos, corte, inicio, volviendo } = figura;
+  // Los hilos empiezan cuando los puntos ya llegaron, y avanzan como un dibujo
+  const hasta = Math.min(1, Math.max(0, (ahora - inicio - 900) / 2200)) * destinos.length;
+  ctx.strokeStyle = color; ctx.shadowColor = color; ctx.shadowBlur = 8; ctx.lineWidth = 1.3;
+  ctx.globalAlpha = volviendo ? Math.max(0, 1 - (ahora - volviendo) / 600) : 1;
+  ctx.beginPath();
+  for (let i = 1; i < hasta; i++) {
+    const a = destinos[i - 1], b = destinos[i];
+    if (Math.hypot(a.x - b.x, a.y - b.y) > corte) continue;
+    ctx.moveTo(a.p.x, a.p.y); ctx.lineTo(b.p.x, b.p.y);
+  }
+  ctx.stroke();
+  for (const d of destinos) punto(d.p.x, d.p.y, 2.4, color);
+  ctx.globalAlpha = 1; ctx.shadowBlur = 0;
+}
+
 /* ================= REPRODUCCIÓN ================= */
 const audio = new Audio();
-let video = null, urlActual = null, reproduciendo = false, turno = 0, reloj, voz = null;
+let video = null, urlActual = null, urlRefuerzo = null, reproduciendo = false, turno = 0, reloj, voz = null;
 
 function detener() {
   turno++;
@@ -180,7 +289,9 @@ function detener() {
   if (video) { video.pause(); video = null; }
   speechSynthesis.cancel();
   if (urlActual) { URL.revokeObjectURL(urlActual); urlActual = null; }
+  $('escenario').querySelector('video')?.pause();
   $('escenario').hidden = true; $('escenario').innerHTML = '';
+  if (urlRefuerzo) { URL.revokeObjectURL(urlRefuerzo); urlRefuerzo = null; }
   $('subtitulo').textContent = '';
   reproduciendo = false;
   reposar();
@@ -202,6 +313,16 @@ function responder(r) {
   reloj = setTimeout(() => ejecutar(r, miTurno), 2000);
 }
 
+/* Foto o video que acompaña a la respuesta (el video va sin sonido) */
+function mostrarRefuerzo(origen) {
+  const s = origen instanceof Blob ? origen.type : origen;
+  const esVideo = /^(data:)?video|\.(mp4|webm|mov)$/i.test(s);
+  const el = document.createElement(esVideo ? 'video' : 'img');
+  if (esVideo) Object.assign(el, { muted: true, loop: true, autoplay: true, playsInline: true });
+  el.src = origen instanceof Blob ? (urlRefuerzo = URL.createObjectURL(origen)) : origen;
+  $('escenario').append(el); $('escenario').hidden = false;
+}
+
 function ejecutar(r, miTurno) {
   const fin = () => {
     if (miTurno !== turno) return;
@@ -214,6 +335,8 @@ function ejecutar(r, miTurno) {
   reproduciendo = true;
   estado('respondiendo');
   $('subtitulo').textContent = r.texto || '';
+  if (r.figura) formar(r.figura, r.color);
+  if (r.refuerzo) mostrarRefuerzo(r.refuerzo);
   const tipo = tipoDe(r);
   let src = r.media;
   if (r.media instanceof Blob) src = urlActual = URL.createObjectURL(r.media);
@@ -404,7 +527,9 @@ $('formResp').onsubmit = async e => {
     frases: $('fFrases').value.trim(), quien: $('fQuien').value,
     texto: $('fTexto').value.trim(), leer: $('fLeer').checked,
     repetir: $('fRepetir').checked, color: $('fColor').value,
-    media: $('fArchivo').files[0] || $('fRuta').value.trim() || editando?.media || null
+    media: $('fArchivo').files[0] || $('fRuta').value.trim() || editando?.media || null,
+    figura: $('fQuitarFigura').checked ? null : $('fFigura').files[0] || editando?.figura || null,
+    refuerzo: $('fQuitarRefuerzo').checked ? null : $('fRefuerzo').files[0] || editando?.refuerzo || null
   };
   const i = respuestas.findIndex(x => x.id === r.id);
   if (i >= 0) respuestas[i] = r; else respuestas.push(r);
@@ -441,7 +566,9 @@ const aDataURL = blob => new Promise((ok, mal) => {
 
 $('exportar').onclick = async () => {
   const lista = await Promise.all(respuestas.map(async r =>
-    ({ ...r, media: r.media instanceof Blob ? await aDataURL(r.media) : r.media })));
+    ({ ...r, media: r.media instanceof Blob ? await aDataURL(r.media) : r.media,
+      figura: r.figura instanceof Blob ? await aDataURL(r.figura) : r.figura,
+      refuerzo: r.refuerzo instanceof Blob ? await aDataURL(r.refuerzo) : r.refuerzo })));
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([JSON.stringify({ nombres: textoNombres(), respuestas: lista })], { type: 'application/json' }));
   a.download = 'respuestas.json'; a.click();

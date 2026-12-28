@@ -55,6 +55,14 @@
         <input id="fRuta" placeholder="media/musica.mp3">
       </label>
       <label class="fila"><input type="checkbox" id="fRepetir"> Repetir en bucle</label>
+      <label>Refuerzo: foto o video que se muestra con el audio
+        <input type="file" id="fRefuerzo" accept="video/*,image/*">
+      </label>
+      <label class="fila"><input type="checkbox" id="fQuitarRefuerzo"> Quitar la foto o video de refuerzo</label>
+      <label>Refuerzo: figura con puntos (PNG sin fondo, no se muestra)
+        <input type="file" id="fFigura" accept="image/png,image/svg+xml,image/webp">
+      </label>
+      <label class="fila"><input type="checkbox" id="fQuitarFigura"> Quitar la figura guardada</label>
       <label>Color de las conexiones
         <select id="fColor">
           <option value="#4cc9ff">Azul</option>
