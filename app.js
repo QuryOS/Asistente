@@ -75,7 +75,11 @@ function buscarRespuesta(texto, quien) {
 
 /* ================= CEREBRO: PARTÍCULAS ================= */
 const lienzo = $('red'), ctx = lienzo.getContext('2d');
-let ancho, alto, puntos = [], hilos = [], color = '#4cc9ff', actividad = 0, pensando = false;
+const AZUL = '#7fa8c9', BLANCO = '#ffffff';
+const PULPOS = [4, 5];          // cuántos puntos "piensan" (mínimo y máximo)
+const BRAZOS = 3;               // conexiones de cada uno
+const DURACION_MS = 3000;       // cuánto dura la animación
+let ancho, alto, puntos = [], pulpos = [], color = '#4cc9ff', inicioPulpos = -Infinity;
 
 function ajustar() {
   const e = devicePixelRatio || 1;
@@ -87,67 +91,80 @@ addEventListener('resize', ajustar); ajustar();
 
 for (let i = 0; i < 60; i++) {
   puntos.push({ x: Math.random() * ancho, y: Math.random() * alto,
-    vx: (Math.random() - .5) * .35, vy: (Math.random() - .5) * .35 });
+    vx: (Math.random() - .5) * .35, vy: (Math.random() - .5) * .35,
+    base: i % 2 ? BLANCO : AZUL });
 }
 
 const distancia = (a, b) => Math.hypot(puntos[a].x - puntos[b].x, puntos[a].y - puntos[b].y);
-const alcance = () => Math.max(140, Math.min(ancho, alto) * .28);
 
 function pensar(nuevoColor) {
-  color = nuevoColor; pensando = true;
-  hilos = Array.from({ length: 4 }, () => [Math.floor(Math.random() * 60)]);
-}
-const reposar = () => { pensando = false; };
-
-function crecer(cadena) {
-  const ultimo = cadena[cadena.length - 1];
-  let cerca = -1, d = alcance();
-  for (let i = 0; i < puntos.length; i++) {
-    if (cadena.includes(i)) continue;
-    const x = distancia(ultimo, i);
-    if (x < d) { d = x; cerca = i; }
+  color = nuevoColor;
+  inicioPulpos = performance.now();
+  const cuantos = PULPOS[0] + Math.floor(Math.random() * (PULPOS[1] - PULPOS[0] + 1));
+  const cabezas = [];
+  // Cabezas al azar, separadas entre sí para que se repartan por la pantalla
+  for (let intento = 0; cabezas.length < cuantos && intento < 400; intento++) {
+    const i = Math.floor(Math.random() * puntos.length);
+    const separacion = Math.min(ancho, alto) * (intento < 200 ? .3 : .12);
+    if (cabezas.every(c => c !== i && distancia(c, i) > separacion)) cabezas.push(i);
   }
-  if (cerca >= 0) cadena.push(cerca); else cadena.shift();
-  if (cadena.length > 14) cadena.shift();
-  if (!cadena.length) cadena.push(Math.floor(Math.random() * 60));
+  pulpos = cabezas.map(cabeza => ({ cabeza, brazos: [] }));
+}
+const reposar = () => { inicioPulpos = -Infinity; pulpos = []; };
+
+/* Cada brazo sigue a uno de los puntos más cercanos; si uno se aleja, toma el que se acerca */
+function actualizarBrazos(p, edad, paso) {
+  const orden = puntos.map((_, i) => i).filter(i => i !== p.cabeza)
+    .sort((a, b) => distancia(p.cabeza, a) - distancia(p.cabeza, b));
+  const limite = distancia(p.cabeza, orden[BRAZOS - 1]) * 1.12; // margen para que no parpadee
+  p.brazos.forEach(brazo => {
+    if (distancia(p.cabeza, brazo.destino) <= limite) return;
+    brazo.destino = orden.find(i => !p.brazos.some(o => o.destino === i));
+    brazo.largo = 0;
+  });
+  // Salen uno por uno: primero, segundo y tercero
+  if (p.brazos.length < BRAZOS && edad >= p.brazos.length * 500) {
+    p.brazos.push({ destino: orden.find(i => !p.brazos.some(o => o.destino === i)), largo: 0 });
+  }
+  p.brazos.forEach(brazo => { brazo.largo = Math.min(1, brazo.largo + paso / 600); });
 }
 
-let ultimoCrecimiento = 0;
-function dibujar(t) {
+function punto(x, y, radio, relleno) {
+  ctx.fillStyle = relleno;
+  ctx.beginPath(); ctx.arc(x, y, radio, 0, Math.PI * 2); ctx.fill();
+}
+
+let anterior = performance.now();
+function dibujar() {
+  const ahora = performance.now();
+  const paso = Math.min(50, ahora - anterior); anterior = ahora;
   ctx.clearRect(0, 0, ancho, alto);
-  actividad += ((pensando ? 1 : 0) - actividad) * .04;
 
   for (const p of puntos) {
-    const impulso = 1 + actividad * 1.5;
-    p.x += p.vx * impulso; p.y += p.vy * impulso;
+    p.x += p.vx; p.y += p.vy;
     if (p.x < 0 || p.x > ancho) p.vx *= -1;
     if (p.y < 0 || p.y > alto) p.vy *= -1;
     p.x = Math.max(0, Math.min(ancho, p.x)); p.y = Math.max(0, Math.min(alto, p.y));
   }
+  for (const p of puntos) punto(p.x, p.y, 1.8, p.base);
 
-  if (pensando && t - ultimoCrecimiento > 110) { hilos.forEach(crecer); ultimoCrecimiento = t; }
-
-  ctx.strokeStyle = color; ctx.shadowColor = color; ctx.shadowBlur = 8; ctx.lineWidth = 1.2;
-  ctx.globalAlpha = actividad;
-  for (const cadena of hilos) {
-    for (let i = 1; i < cadena.length; i++) {
-      // Si se alejan demasiado, el hilo se suelta y luego busca otro cercano
-      if (distancia(cadena[i - 1], cadena[i]) > alcance() * 1.25) { cadena.length = i; break; }
-      ctx.beginPath();
-      ctx.moveTo(puntos[cadena[i - 1]].x, puntos[cadena[i - 1]].y);
-      ctx.lineTo(puntos[cadena[i]].x, puntos[cadena[i]].y);
-      ctx.stroke();
+  const edad = ahora - inicioPulpos;
+  if (edad < DURACION_MS) {
+    ctx.strokeStyle = color; ctx.shadowColor = color; ctx.shadowBlur = 8; ctx.lineWidth = 1.3;
+    ctx.globalAlpha = Math.min(1, (DURACION_MS - edad) / 500); // se desvanece al final
+    for (const p of pulpos) {
+      actualizarBrazos(p, edad, paso);
+      const c = puntos[p.cabeza];
+      for (const brazo of p.brazos) {
+        const d = puntos[brazo.destino];
+        const x = c.x + (d.x - c.x) * brazo.largo, y = c.y + (d.y - c.y) * brazo.largo;
+        ctx.beginPath(); ctx.moveTo(c.x, c.y); ctx.lineTo(x, y); ctx.stroke();
+        punto(x, y, brazo.largo === 1 ? 3 : 1.5, color);
+      }
+      punto(c.x, c.y, 4.5, color);
     }
+    ctx.globalAlpha = 1; ctx.shadowBlur = 0;
   }
-  ctx.globalAlpha = 1; ctx.shadowBlur = 0;
-
-  const activos = new Set(pensando ? hilos.flat() : []);
-  puntos.forEach((p, i) => {
-    ctx.fillStyle = activos.has(i) ? color : '#7fa8c9';
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, activos.has(i) ? 3.5 + Math.sin(t / 150 + i) : 1.8, 0, 7);
-    ctx.fill();
-  });
   requestAnimationFrame(dibujar);
 }
 requestAnimationFrame(dibujar);
@@ -182,13 +199,13 @@ function responder(r) {
   const miTurno = turno;
   pensar(r.color);
   estado('pensando');
-  reloj = setTimeout(() => ejecutar(r, miTurno), 900);
+  reloj = setTimeout(() => ejecutar(r, miTurno), 2000);
 }
 
 function ejecutar(r, miTurno) {
   const fin = () => {
     if (miTurno !== turno) return;
-    reproduciendo = false; reposar(); estado();
+    reproduciendo = false; estado();
     abrirVentana();
     reloj = setTimeout(() => { $('subtitulo').textContent = ''; }, 5000);
   };
@@ -214,7 +231,7 @@ function ejecutar(r, miTurno) {
     const img = new Image(); img.src = src; img.onerror = falla;
     $('escenario').append(img); $('escenario').hidden = false;
     reloj = setTimeout(() => { if (miTurno === turno) { detener(); estado(); abrirVentana(); } }, 12000);
-    reproduciendo = false; reposar();
+    reproduciendo = false;
   } else if (r.leer && r.texto) {
     voz = new SpeechSynthesisUtterance(r.texto);
     voz.lang = 'es-US'; voz.onend = fin; voz.onerror = fin;
@@ -252,7 +269,7 @@ function procesar(opciones, escrito = false) {
     if (r) { ventanaQuien = quien; ventanaHasta = 0; responder(r); return; }
   }
   if (PARAR.test(ordenes[0]) && ordenes[0].split(' ').length <= 3) { detener(); abrirVentana(quien); return; }
-  if (!ordenes[0]) { abrirVentana(quien); pensar('#4cc9ff'); setTimeout(() => { if (!reproduciendo) reposar(); }, 1500); return; }
+  if (!ordenes[0]) { abrirVentana(quien); pensar('#4cc9ff'); return; }
   $('oido').textContent = 'No tengo respuesta para: ' + ordenes[0];
 }
 
