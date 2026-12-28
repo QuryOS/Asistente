@@ -153,6 +153,7 @@ function dibujar() {
   if (figura) moverFigura(ahora);
   for (const p of puntos) punto(p.x, p.y, 1.8, p.base);
   if (figura) trazarFigura(ahora);
+  dibujarOnda(ahora);
 
   const edad = ahora - inicioPulpos;
   if (edad < DURACION_MS) {
@@ -350,6 +351,7 @@ function ejecutar(r, miTurno) {
   if (r.media instanceof Blob) src = urlActual = URL.createObjectURL(r.media);
 
   if (tipo === 'audio') {
+    analizar(audio);
     audio.src = src; audio.loop = !!r.repetir;
     audio.onended = fin; audio.onerror = falla;
     audio.play().catch(falla);
@@ -357,6 +359,7 @@ function ejecutar(r, miTurno) {
     video = document.createElement('video');
     Object.assign(video, { src, loop: !!r.repetir, playsInline: true, controls: true, onended: fin, onerror: falla });
     abrirEmergente(video);
+    analizar(video);
     video.play().catch(falla);
   } else if (tipo === 'imagen') {
     const img = new Image(); img.src = src; img.onerror = falla;
@@ -508,6 +511,8 @@ function escuchar() {
 
 $('inicio').onclick = async () => {
   $('inicio').hidden = true;
+  prepararSonido();
+  setTimeout(saludar, 600);
   actividad();
   navigator.wakeLock?.request('screen').catch(() => {});
   if (!Reconocedor) { $('oido').textContent = 'Este navegador no reconoce voz. Usa Google Chrome.'; return estado(); }
@@ -595,7 +600,7 @@ $('guardarAjustes').onclick = async () => {
   ponerAjustes({ silencio: Math.min(10, Math.max(1, +$('aSilencio').value || 5)), min, max: Math.max(min, +$('aMax').value || 120) });
   await guardar();
 };
-$('fInactiva').onchange = e => { $('fFrases').required = !e.target.checked; };
+$('fInactiva').onchange = $('fSaludo').onchange = () => { $('fFrases').required = !$('fInactiva').checked && !$('fSaludo').value; };
 
 $('guardarNombres').onclick = async () => { ponerNombres($('nombres').value); await guardar(); };
 
@@ -606,7 +611,7 @@ $('formResp').onsubmit = async e => {
   e.preventDefault();
   const r = {
     id: editando?.id || String(Date.now()),
-    inactiva: $('fInactiva').checked,
+    inactiva: $('fInactiva').checked, saludo: $('fSaludo').value,
     frases: $('fFrases').value.trim(), quien: $('fQuien').value,
     texto: $('fTexto').value.trim(), leer: $('fLeer').checked,
     repetir: $('fRepetir').checked, color: $('fColor').value,
@@ -625,12 +630,12 @@ function pintarLista() {
     const li = document.createElement('li');
     li.style.borderColor = r.color;
     const span = document.createElement('span');
-    span.textContent = `${r.quien || 'Cualquiera'} · ${tipoDe(r)} · ${r.inactiva ? '(sola) ' : ''}${r.frases.split('\n')[0] || r.texto || ''}`;
+    span.textContent = `${r.quien || 'Cualquiera'} · ${tipoDe(r)} · ${r.inactiva ? '(sola) ' : ''}${r.saludo ? '(saludo) ' : ''}${r.frases.split('\n')[0] || r.texto || ''}`;
     const boton = (t, f) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = t; b.onclick = f; return b; };
     li.append(span,
       boton('Editar', () => {
         nueva(); editando = r;
-        $('fInactiva').checked = !!r.inactiva; $('fFrases').required = !r.inactiva; $('fFrases').value = r.frases; $('fQuien').value = r.quien || ''; $('fTexto').value = r.texto || '';
+        $('fInactiva').checked = !!r.inactiva; $('fSaludo').value = r.saludo || ''; $('fFrases').required = !r.inactiva && !r.saludo; $('fFrases').value = r.frases; $('fQuien').value = r.quien || ''; $('fTexto').value = r.texto || '';
         $('fLeer').checked = !!r.leer; $('fRepetir').checked = !!r.repetir; $('fColor').value = r.color;
         if (typeof r.media === 'string' && !r.media.startsWith('data:')) $('fRuta').value = r.media;
         $('fFrases').scrollIntoView({ behavior: 'smooth' });
@@ -683,3 +688,78 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catc
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden && $('inicio').hidden) navigator.wakeLock?.request('screen').catch(() => {});
 });
+
+/* ================= SALUDO SEGÚN LA HORA ================= */
+function saludar() {
+  if (reproduciendo || !$('panel').hidden) return;
+  const hora = new Date().getHours();
+  const [momento, frase] = hora >= 5 && hora < 12 ? ['manana', 'Buenos días']
+    : hora >= 12 && hora < 19 ? ['tarde', 'Buenas tardes'] : ['noche', 'Buenas noches'];
+  const mios = respuestas.filter(r => r.saludo === momento);   // tus audios grabados
+  responder(mios.length ? mios[Math.floor(Math.random() * mios.length)]
+    : { texto: frase + ', señor. Sistemas en línea.', leer: true, color: '#4cc9ff' });
+}
+
+/* ================= ONDA DE VOZ ================= */
+let onda = { estilo: 'circulo', tamano: 1, color: '' };     // se guarda en cada teléfono
+try { onda = { ...onda, ...JSON.parse(localStorage.getItem('onda')) }; } catch {}
+for (const [id, clave] of [['oEstilo', 'estilo'], ['oTamano', 'tamano'], ['oColor', 'color']]) {
+  $(id).value = onda[clave];
+  $(id).oninput = () => {
+    onda[clave] = clave === 'tamano' ? +$(id).value : $(id).value;
+    try { localStorage.setItem('onda', JSON.stringify(onda)); } catch {}
+  };
+}
+
+let sonido_ctx, analizador, datos;
+const conectados = new WeakSet();
+function prepararSonido() {
+  if (sonido_ctx) return;
+  sonido_ctx = new AudioContext();
+  analizador = sonido_ctx.createAnalyser();
+  analizador.fftSize = 128; analizador.smoothingTimeConstant = .75;
+  analizador.connect(sonido_ctx.destination);
+  datos = new Uint8Array(analizador.frequencyBinCount);
+}
+function analizar(elemento) {
+  if (!sonido_ctx) return;
+  sonido_ctx.resume();
+  if (conectados.has(elemento)) return;
+  sonido_ctx.createMediaElementSource(elemento).connect(analizador);
+  conectados.add(elemento);
+}
+
+function dibujarOnda(t) {
+  if (!reproduciendo || onda.estilo === 'nada') return;
+  const sonando = (!audio.paused && audio.src) || (video && !video.paused);
+  if (sonando && analizador) analizador.getByteFrequencyData(datos);
+  const hablando = sonando || speechSynthesis.speaking;
+  // Con voz del navegador no se puede medir el sonido: se simula
+  const nivel = i => sonando && analizador ? datos[(i * 7) % 24] / 255
+    : hablando ? .25 + .35 * Math.abs(Math.sin(t / 110 + i * .7) * Math.sin(t / 370 + i)) : .04;
+  const ocupado = figura || !$('escenario').hidden;          // si hay imagen, sube y se achica
+  const k = onda.tamano * (ocupado ? .5 : 1), x = ancho / 2, y = ocupado ? 85 : alto * .45;
+  const tono = onda.color || color;
+  ctx.save();
+  ctx.strokeStyle = tono; ctx.shadowColor = tono; ctx.shadowBlur = 12; ctx.lineWidth = 3 * Math.max(.6, k); ctx.lineCap = 'round';
+  ctx.beginPath();
+  const linea = (x1, y1, x2, y2) => { ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); };
+  if (onda.estilo === 'circulo') {
+    for (let i = 0; i < 64; i++) {
+      const a = i / 64 * Math.PI * 2, r = 60 * k, l = r + 3 + nivel(i < 32 ? i : 63 - i) * 50 * k;
+      linea(x + Math.cos(a) * r, y + Math.sin(a) * r, x + Math.cos(a) * l, y + Math.sin(a) * l);
+    }
+  } else if (onda.estilo === 'barras') {
+    for (let i = -12; i <= 12; i++) {
+      const h = 3 + nivel(Math.abs(i) * 2) * 70 * k;
+      linea(x + i * 9 * k, y - h, x + i * 9 * k, y + h);
+    }
+  } else {
+    for (let i = 0; i <= 60; i++) {
+      const px = x + (i - 30) * 5 * k, py = y + Math.sin(i * .55 - t / 90) * nivel(i) * 70 * k * Math.sin(i / 60 * Math.PI);
+      i ? ctx.lineTo(px, py) : ctx.moveTo(px, py);
+    }
+  }
+  ctx.stroke();
+  ctx.restore();
+}

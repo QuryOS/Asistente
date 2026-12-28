@@ -52,6 +52,32 @@
     </details>
 
     <details>
+      <summary>Onda de voz (solo este teléfono)</summary>
+      <label>Estilo
+        <select id="oEstilo">
+          <option value="circulo">Círculo</option>
+          <option value="barras">Barras</option>
+          <option value="linea">Línea</option>
+          <option value="nada">Sin onda</option>
+        </select>
+      </label>
+      <label>Tamaño
+        <input type="range" id="oTamano" min="0.5" max="1.8" step="0.1">
+      </label>
+      <label>Color
+        <select id="oColor">
+          <option value="">El de cada respuesta</option>
+          <option value="#4cc9ff">Azul</option>
+          <option value="#ffd60a">Amarillo</option>
+          <option value="#ff3b3b">Rojo</option>
+          <option value="#39ff6a">Verde</option>
+          <option value="#c77dff">Morado</option>
+          <option value="#ffffff">Blanco</option>
+        </select>
+      </label>
+    </details>
+
+    <details>
       <summary>Nombres de activación</summary>
       <p>Un asistente por línea. El primero es el nombre; después, cómo podría entenderlo el micrófono.</p>
       <textarea id="nombres" rows="3"></textarea>
@@ -60,6 +86,14 @@
 
     <form id="formResp">
       <label class="fila"><input type="checkbox" id="fInactiva"> La dice sola cuando hay inactividad (no necesita pregunta)</label>
+      <label>Usar como saludo al iniciar
+        <select id="fSaludo">
+          <option value="">No es un saludo</option>
+          <option value="manana">Buenos días</option>
+          <option value="tarde">Buenas tardes</option>
+          <option value="noche">Buenas noches</option>
+        </select>
+      </label>
       <label>Preguntas o frases (una por línea)
         <textarea id="fFrases" rows="3" required placeholder="reproduce música de programación&#10;pon música para programar"></textarea>
       </label>
